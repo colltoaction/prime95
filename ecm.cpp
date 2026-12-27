@@ -5098,7 +5098,7 @@ int mQ_preinit (
 		if (!alloc_xz (ecmdata, &ecmdata->QD_Eover2)) goto oom;
 		it_Dmult = Dmultiple_map.find ((uint64_t)(ecmdata->E/2));
 		if (it_Dmult == Dmultiple_map.end()) it_Dmult = Dmultiple_map.insert({(uint64_t)(ecmdata->E/2), {0,(uint64_t)(ecmdata->E/2)}}).first;
-		it_Dmult->second.set_val_buffers (&ecmdata->gwdata, ecmdata->QD_Eover2.x, ecmdata->QD_Eover2.z, TRUE);
+		if (it_Dmult->second.val.x == NULL) it_Dmult->second.set_val_buffers (&ecmdata->gwdata, ecmdata->QD_Eover2.x, ecmdata->QD_Eover2.z, TRUE);
 	}
 
 /* All done */
@@ -5353,7 +5353,7 @@ int mQ_preinit_array (
 	if (!alloc_xz (ecmdata, &ecmdata->QD_Eover2)) return (OutOfMemory (ecmdata->thread_num));
 	it_Dmult = Dmultiple_map.find ((uint64_t)(ecmdata->polyGaux_size/2));
 	if (it_Dmult == Dmultiple_map.end()) it_Dmult = Dmultiple_map.insert({(uint64_t)(ecmdata->polyGaux_size/2), {0,(uint64_t)(ecmdata->polyGaux_size/2)}}).first;
-	it_Dmult->second.set_val_buffers (&ecmdata->gwdata, ecmdata->QD_Eover2.x, ecmdata->QD_Eover2.z, TRUE);
+	if (it_Dmult->second.val.x == NULL) it_Dmult->second.set_val_buffers (&ecmdata->gwdata, ecmdata->QD_Eover2.x, ecmdata->QD_Eover2.z, TRUE);
 
 /* All done */
 
@@ -10632,9 +10632,14 @@ ecm_pairing:
 /* For the 2-FFT stage 2, mQ_preinit wants the QD^(E/2) value normalized.  Do so now that we've computed the value. */
 
 	if (ecmdata.QD_Eover2.x != NULL) {
-		stop_reason = add_to_normalize_pool_ro (&ecmdata, ecmdata.QD_Eover2.x, ecmdata.QD_Eover2.z);
-		if (stop_reason) goto possible_lowmem;
-		ecmdata.QD_Eover2.z = NULL;
+		auto it_Dmult = Dmultiple_map.find ((uint64_t)(ecmdata.E / 2));
+		if (it_Dmult->second.val.x != ecmdata.QD_Eover2.x)
+			gwcopy_xz (&ecmdata, &it_Dmult->second.val, &ecmdata.QD_Eover2);
+		if (it_Dmult->second.val.x != ecmdata.QD_Eover2.x || it_Dmult->second.relp_last_used_by == 0) {
+			stop_reason = add_to_normalize_pool_ro (&ecmdata, ecmdata.QD_Eover2.x, ecmdata.QD_Eover2.z);
+			if (stop_reason) goto possible_lowmem;
+			ecmdata.QD_Eover2.z = NULL;
+		}
 	}
 
 /* There will be no more ell_dbl calls, so free Ad4 */
@@ -10741,6 +10746,12 @@ ecm_pairing:
 
 	Dmultiple_map.clear ();
 	relp_set_map.clear ();
+
+	if (ecmdata.QD_Eover2.x != NULL && ecmdata.QD_Eover2.z != NULL) {
+		stop_reason = add_to_normalize_pool_ro (&ecmdata, ecmdata.QD_Eover2.x, ecmdata.QD_Eover2.z);
+		if (stop_reason) goto possible_lowmem;
+		ecmdata.QD_Eover2.z = NULL;
+	}
 
 /* Normalize all the nQx values */
 /* 2FFT MEMPEAK: 7 + nQx gwnums (6 for computing mQx, QD_Eover2.x, nQx values) + pooling cost */
@@ -11176,6 +11187,11 @@ ecm_polymult:
 		if (gw_test_for_error (&ecmdata.gwdata) || gw_get_maxerr (&ecmdata.gwdata) > allowable_maxerr) goto err;
 		stop_reason = stopCheck (thread_num);
 		if (stop_reason) goto possible_lowmem;
+	}
+	if (ecmdata.QD_Eover2.x != NULL) {
+		auto it_Dmult = Dmultiple_map.find ((uint64_t)(ecmdata.polyGaux_size / 2));
+		if (it_Dmult->second.val.x != ecmdata.QD_Eover2.x)
+			gwcopy_xz (&ecmdata, &it_Dmult->second.val, &ecmdata.QD_Eover2);
 	}
 	Dmultiple_map.clear ();
 
