@@ -13086,9 +13086,12 @@ void gwsmalladd (
 			bitaddr (gwdata, gwdata->n, &word, &bit_in_word);
 			for (gwiter_init (gwdata, &iter, g, word); high_addin && gwiter_index (&iter) < gwdata->FFTLEN; gwiter_next (&iter), bit_in_word = 0) {
 
+				// The top word has no next word to carry into.  It must take all that is left of high_addin (same as gianttogw).
+				bool	top_word = (gwiter_index (&iter) == gwdata->FFTLEN - 1 || (gwdata->ZERO_PADDED_FFT && gwiter_index (&iter) == gwdata->FFTLEN/2 + 3));
+
 				// In rare cases there is no data stored in an FFT word (NUM_B_PER_SMALL_WORD = 0)
 				int32_t maxval = gwiter_is_big_word (&iter) ? maxval2 : maxval1;
-				if (maxval == 1) continue;
+				if (maxval == 1 && !top_word) continue;
 
 				// Get the value to add into
 				int32_t	value;
@@ -13096,13 +13099,16 @@ void gwsmalladd (
 
 				// Add part or all of high_addin to the FFT word
 				int32_t scale = bit_in_word ? intpow (gwdata->b, bit_in_word) : 1;
-				int32_t scaledmaxval = maxval / scale;
-				quotient = high_addin / scaledmaxval;
-				value += (int32_t) (high_addin - quotient * scaledmaxval) * scale;
-				high_addin = quotient;
+				if (top_word) {
+					value += (int32_t) high_addin * scale;
+					high_addin = 0;
+				} else {
+					int32_t scaledmaxval = maxval / scale;
+					quotient = high_addin / scaledmaxval;
+					value += (int32_t) (high_addin - quotient * scaledmaxval) * scale;
+					high_addin = quotient;
 
-				// FFT words use balanced representation
-				if (gwiter_index (&iter) != gwdata->FFTLEN - 1) {
+					// FFT words use balanced representation
 					if (value > (maxval >> 1)) {
 						value = value - maxval;
 						high_addin++;
