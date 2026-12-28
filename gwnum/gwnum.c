@@ -2527,6 +2527,57 @@ int gwsetup_general_Barrett_mod_giant (
 	return (0);
 }
 
+/* Montgomery reduction needs the inverse of N mod 2^n-1.  Computing that huge inverse is a slow way to discover that N and 2^n-1 share a factor. */
+/* The shared factor is almost always a small prime -- when n is a multiple of the FFT length, 2^n-1 is always divisible by 3, 5, 17 and usually more. */
+/* These routines find the small odd primes dividing N and cheaply test if any of them divide 2^n-1. */
+
+#define MAX_SMALL_PRIME		1000		/* Look for primes below this */
+#define MAX_SMALL_FACTORS	167		/* Number of odd primes below MAX_SMALL_PRIME */
+
+static int find_small_factors (		/* Returns number of factors found */
+	giant	N,
+	uint32_t *factors)		/* Returned array of up to MAX_SMALL_FACTORS primes that divide N */
+{
+	int	num_factors = 0;
+
+/* To reduce the number of passes over N, test as many primes at once as have a product below 2^32 */
+
+	for (uint32_t p = 3; p < MAX_SMALL_PRIME; ) {
+		uint32_t primes[10], product = 1;
+		int	num_primes = 0;
+		for ( ; p < MAX_SMALL_PRIME && (uint64_t) product * p <= 0xFFFFFFFF; p += 2) {
+			uint32_t i;
+			for (i = 3; i * i <= p && p % i != 0; i += 2);
+			if (i * i <= p) continue;		// p is composite
+			primes[num_primes++] = p;
+			product *= p;
+		}
+
+/* Compute N mod product, then test each prime */
+
+		uint64_t rem = 0;
+		for (int i = abs (N->sign) - 1; i >= 0; i--) rem = ((rem << 32) + N->n[i]) % product;
+		for (int i = 0; i < num_primes; i++) if (rem % primes[i] == 0) factors[num_factors++] = primes[i];
+	}
+	return (num_factors);
+}
+
+static bool shares_small_factor (	/* Returns TRUE if any of the factors of N divide 2^n-1 */
+	const uint32_t *factors,
+	int	num_factors,
+	unsigned long n)
+{
+	for (int i = 0; i < num_factors; i++) {
+		uint32_t result = 1, power = 2;		// Compute 2^n mod factor
+		for (unsigned long e = n; e; e >>= 1) {
+			if (e & 1) result = result * power % factors[i];
+			power = power * power % factors[i];
+		}
+		if (result == 1) return (TRUE);
+	}
+	return (FALSE);
+}
+
 /* Setup the FFT code for Montgomery-McLaughlin-Gallot-Woltman generic reduction (if possible) */
 
 int gwsetup_general_mod_giant (
@@ -2613,6 +2664,11 @@ int gwsetup_general_mod_giant (
 		return (gwsetup_general_Barrett_mod_giant (gwdata, N, d));
 	}
 
+/* Find the small factors of the modulus.  These let us skip n values below that cannot work. */
+
+	uint32_t small_factors[MAX_SMALL_FACTORS];
+	int num_small_factors = find_small_factors (N, small_factors);
+
 /* Search for an acceptable FFT length that has both cyclic and negacyclic FFT implementations.  It looks like this code might test a lot of different */
 /* n values, but unless the modulus has small factors the GCD will not fail and the first test case we try will be acceptable. */
 
@@ -2661,6 +2717,9 @@ int gwsetup_general_mod_giant (
 			if (error_code) return (error_code);
 			if (gwdata->jmptab->fftlen != fftlen) break;
 
+			// Skip this n if N and 2^n-1 are known to share a factor.  The inverse computed below would not exist.
+			if (shares_small_factor (small_factors, num_small_factors, n)) continue;
+
 			// Need the inverse of N mod R, later FFTed for future cyclic multiplications.  Yves calls this Np_R.
 			R = allocgiant (2 * (n >> 5) + 2);
 			Np = allocgiant ((n >> 5) + 2);
@@ -2695,6 +2754,9 @@ int gwsetup_general_mod_giant (
 			if (error_code == GWERROR_TOO_LARGE) break;			// This happens when no matching pass 2 size found
 			if (error_code) return (error_code);
 			if (gwdata->jmptab->fftlen != fftlen) break;
+
+			// Skip this n if N and 2^n-1 are known to share a factor.  The inverse computed below would not exist.
+			if (shares_small_factor (small_factors, num_small_factors, n)) continue;
 
 			// Need the inverse of N mod R, later FFTed for future cyclic multiplications.  Yves calls this Np_R.
 			R = allocgiant (2 * (n >> 5) + 2);
