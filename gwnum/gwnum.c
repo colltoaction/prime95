@@ -1125,10 +1125,14 @@ again:	zpad_jmptab = NULL;
 
 			    bits_per_output_word + log2k + log2maxmulbyconst <= floor (7.0 * b_per_input_word) * log2b &&
 
-/* The high part of upper result words are multiplied by c and the mul-by-const.  This must not exceed 51 bits. */
+/* The high part of upper result words are multiplied by c and the mul-by-const.  The low part of lower result words are multiplied by */
+/* k and the mul-by-const.  The next carry is the sum of these two values and must not exceed 51 bits (carries have 3 * 2^51 added to them). */
+/* The low part is at most half the word's size, making the carry from k at most k * mul-by-const / 2.  However, the base-2 SSE2 and AVX code */
+/* always splits using the big word size.  In a small word this doubles the carry from k. */
 /* Otherwise, we can use this FFT.  Look for a non-zero-padded FFT that might be even faster. */
 
-			    bits_per_output_word - floor (b_per_input_word) * log2b + log2c + log2maxmulbyconst <= 51.0) break;
+			    k * gwdata->maxmulbyconst * ((b == 2 && ! (gwdata->cpu_flags & CPU_AVX512F)) ? 1.0 : 0.5) +
+			    pow (2.0, bits_per_output_word - floor (b_per_input_word) * log2b + log2c + log2maxmulbyconst) <= 2251799813685248.0) break;
 
 /* Move past procedure entries and counts to next jmptable entry */
 
@@ -2242,7 +2246,9 @@ int gwsetup (
 	    !gwdata->force_general_mod) {
 		error_code = internal_gwsetup (gwdata, k, b, n, c);
 		if (error_code == 0) setup_completed = TRUE;
-		else if (b == 2) return (error_code);
+		/* When k * mulbyconst is nearly 51 bits, gwinfo may not find a zero-padded FFT length where the carries cannot overflow */
+		else if (b == 2 && (error_code != GWERROR_TOO_LARGE || k * gwdata->maxmulbyconst <= 0.5 * MAX_ZEROPAD_K || gwdata->qa_pick_nth_fft))
+			return (error_code);
 		gwdata->GENERAL_MOD = FALSE;
 		gwdata->GENERAL_MMGW_MOD = FALSE;
 	}
