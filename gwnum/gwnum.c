@@ -2631,6 +2631,10 @@ int gwsetup_general_mod_giant (
 		// We need FFTs that can handle the number of input bits plus some padding, especially if polymult may be used.  The value of 128 needs study.
 		n = safe_bits + 128;
 
+		// FFTs don't handle cases where there are few bits per word because carries must be propagated over too many words.  Arbitrarily insist that
+		// n is at least 12 * fftlen.  Otherwise, gwinfo returns GWERROR_TOO_LARGE when a small modulus is asked to use a much larger FFT length.
+		if (n < 12 * (unsigned long) gwdata->minimum_fftlen) n = 12 * (unsigned long) gwdata->minimum_fftlen;
+
 		// Find next potential FFT length.  Decrease the safety margin as we will use a rational FFT which has lower round off errors.
 		gwdata->cpu_flags = saved_cpu_flags;			// Restore CPU flags
 		gwdata->safety_margin = saved_safety_margin - 0.15f;	// Reduce safety margin for rational FFTs
@@ -2643,8 +2647,7 @@ int gwsetup_general_mod_giant (
 		fftlen = info->fftlen;
 		unsigned long max_exponent = adjusted_max_exponent (gwdata, info);
 
-		// FFTs don't handle cases where there are few bits per word because carries must be propagated over too many words.
-		// Arbitrarily insist that n is at least 12 * fftlen.
+		// Insist that n is at least 12 * fftlen for the FFT length just found.
 		if (n < 12 * fftlen) n = 12 * fftlen;
 
 		// MMGW requires unweighted rational FFTs (except for AVX-512).  Try each n that is a multiple of fftlen.
@@ -2682,7 +2685,10 @@ int gwsetup_general_mod_giant (
 		// AVX-512 FFTs can use irrational FFTs because the weights are handled entirely in assembly code
 		// Search n values that are not a multiple of FFT length.
 		if (! (gwdata->cpu_flags & CPU_AVX512F)) continue;
-		for (n = (safe_bits + 128) | 1; n < max_exponent; n += 2) {
+		// As above, n must be at least 12 * fftlen.  With fewer than 2 bits per word, a carry can be left in the top word which gwtogiant mishandles.
+		n = safe_bits + 128;
+		if (n < 12 * fftlen) n = 12 * fftlen;
+		for (n |= 1; n < max_exponent; n += 2) {
 
 			// Verify that cyclic and negacyclic FFTs are available for this (n, fftlen) combination
 			gwdata->safety_margin = saved_safety_margin;			 // Restore safety margin for irrational FFTs
