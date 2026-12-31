@@ -2527,6 +2527,50 @@ int gwsetup_general_Barrett_mod_giant (
 	return (0);
 }
 
+/* Montgomery reduction needs the inverse of N mod 2^n-1.  Computing that huge inverse is a slow way to discover that N and 2^n-1 share a factor. */
+/* The shared factor is almost always a small prime -- when n is a multiple of the FFT length, 2^n-1 is always divisible by 3, 5, 17 and usually more. */
+/* These routines find the primes below 1000 that divide 2^n-1 and test if any of them also divide N. */
+
+static uint32_t gcd_with_small (	/* Returns GCD (N, x) */
+	giant	N,
+	uint32_t x)
+{
+	uint64_t rem = 0;
+	for (int i = N->sign - 1; i >= 0; i--) rem = ((rem << 32) + N->n[i]) % x;
+	while (rem) { uint32_t tmp = x % (uint32_t) rem; x = (uint32_t) rem; rem = tmp; }
+	return (x);
+}
+
+static bool shares_small_factor (	/* Returns TRUE if a prime below 1000 divides both N and 2^n-1 */
+	giant	N,
+	unsigned long n)
+{
+	uint32_t product = 1;			// Product of primes that divide 2^n-1
+
+	for (uint32_t p = 3; p < 1000; p += 2) {
+		uint32_t i, result = 1, power = 2;
+
+/* Ignore p if it is composite or does not divide 2^n-1 */
+
+		for (i = 3; i * i <= p && p % i != 0; i += 2);
+		if (i * i <= p) continue;
+		for (unsigned long e = n; e; e >>= 1) {		// Compute 2^n mod p
+			if (e & 1) result = result * power % p;
+			power = power * power % p;
+		}
+		if (result != 1) continue;
+
+/* Each test requires a pass over the huge N.  Test as many primes at once as have a product below 2^32. */
+
+		if ((uint64_t) product * p > 0xFFFFFFFF) {
+			if (gcd_with_small (N, product) != 1) return (TRUE);
+			product = 1;
+		}
+		product *= p;
+	}
+	return (product != 1 && gcd_with_small (N, product) != 1);
+}
+
 /* Setup the FFT code for Montgomery-McLaughlin-Gallot-Woltman generic reduction (if possible) */
 
 int gwsetup_general_mod_giant (
@@ -2661,6 +2705,9 @@ int gwsetup_general_mod_giant (
 			if (error_code) return (error_code);
 			if (gwdata->jmptab->fftlen != fftlen) break;
 
+			// Skip this n if N and 2^n-1 are known to share a factor.  The inverse computed below would not exist.
+			if (shares_small_factor (N, n)) continue;
+
 			// Need the inverse of N mod R, later FFTed for future cyclic multiplications.  Yves calls this Np_R.
 			R = allocgiant (2 * (n >> 5) + 2);
 			Np = allocgiant ((n >> 5) + 2);
@@ -2695,6 +2742,9 @@ int gwsetup_general_mod_giant (
 			if (error_code == GWERROR_TOO_LARGE) break;			// This happens when no matching pass 2 size found
 			if (error_code) return (error_code);
 			if (gwdata->jmptab->fftlen != fftlen) break;
+
+			// Skip this n if N and 2^n-1 are known to share a factor.  The inverse computed below would not exist.
+			if (shares_small_factor (N, n)) continue;
 
 			// Need the inverse of N mod R, later FFTed for future cyclic multiplications.  Yves calls this Np_R.
 			R = allocgiant (2 * (n >> 5) + 2);
