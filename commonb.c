@@ -4617,7 +4617,7 @@ memerr:		OutputStr (thread_num, "Error allocating memory for trial factoring.\n"
 		num_siever_groups = 77, facdata->num_sievers = 60;
 	// Increasing allocated sievers to 720 may be pushing it.  I need to benchmark this.
 	// It is faster on Skylake, made it the default.
-	if (facdata->num_sievers < 720 && IniGetInt (INI_FILE, "UseMaxSieverAllocs", 3) == 3)
+	if (facdata->num_sievers < 720 && IniGetInt (INI_FILE, "UseMaxSieverAllocs", 3) == 3 && facdata->asm_data->p <= 1500000000)
 		num_siever_groups = 1001, facdata->num_sievers = 720;
 
 	// Calculate with small primes will be cleared by the initialization of the sieve area.
@@ -5977,7 +5977,7 @@ nextpass:	;
 
 /* Output a no factor found message */
 
-	    if (end_bits >= report_bits) {
+	    if (end_bits >= report_bits && !factor_found) {
 		unsigned int start_bits;
 
 		start_bits = (end_bits == report_bits) ? (unsigned int) w->sieve_depth : bits;
